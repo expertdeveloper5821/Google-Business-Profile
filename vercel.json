@@ -1,0 +1,12 @@
+{
+  "crons": [
+    {
+      "path": "/api/cron/gbp-sync",
+      "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/cron/publish-scheduled",
+      "schedule": "* * * * *"
+    }
+  ]
+}

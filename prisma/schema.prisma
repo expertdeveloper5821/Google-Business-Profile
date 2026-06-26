@@ -1,0 +1,379 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+//
+// Note: In Prisma 7, database connection configuration has moved to
+// prisma.config.ts. This schema only defines the generator and models.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model User {
+  id               String    @id @default(uuid())
+  email            String    @unique
+  name             String?
+  image            String?
+  role             String    @default("BUSINESS_OWNER") // BUSINESS_OWNER | AGENCY | ADMIN
+  timezone         String    @default("UTC")
+  onboarded        Boolean   @default(false)
+  lockedUntil      DateTime?
+  failedLoginCount Int       @default(0)
+  deletedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  accounts              Account[]
+  subscription          Subscription?
+  ownedBusinesses       BusinessProfile[]  @relation("OwnedBusinesses")
+  agencyBusinesses      BusinessProfile[]  @relation("AgencyBusinesses")
+  createdPosts          ScheduledPost[]    @relation("PostCreator")
+  triggeredAudits       AuditReport[]      @relation("AuditTriggerer")
+  keywordResearches     KeywordResearch[]  @relation("KeywordTriggerer")
+  businessKeywords      BusinessKeyword[]  @relation("KeywordAdder")
+  aiCreditUsages        AiCreditUsage[]
+  auditLogs             AuditLog[]
+  contentDrafts         ContentDraft[]     @relation("ContentCreator")
+
+  @@map("users")
+}
+
+model Account {
+  id                String    @id @default(uuid())
+  userId            String
+  provider          String    // 'google'
+  providerAccountId String
+  accessTokenEnc    String?   // AES-256-GCM encrypted
+  refreshTokenEnc   String?   // AES-256-GCM encrypted
+  tokenExpiry       DateTime?
+  scope             String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Subscription {
+  id                String   @id @default(uuid())
+  userId            String   @unique
+  plan              String   @default("FREE")   // FREE | PRO | AGENCY
+  status            String   @default("ACTIVE") // ACTIVE | CANCELLED | PAST_DUE
+  aiCreditsUsed     Int      @default(0)
+  aiCreditsMax      Int      @default(10)
+  billingCycleStart DateTime @default(now())
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("subscriptions")
+}
+
+model BusinessProfile {
+  id            String   @id @default(uuid())
+  ownerId       String
+  agencyId      String?
+  name          String?
+  address       String?
+  phone         String?
+  websiteUrl    String?
+  category      String?
+  description   String?
+  businessHours Json?
+  photos        Json?
+  isActive          Boolean  @default(true)
+  agentEnabled      Boolean  @default(false)
+  autoReplyEnabled  Boolean  @default(false)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  owner              User              @relation("OwnedBusinesses", fields: [ownerId], references: [id], onDelete: Cascade)
+  agency             User?             @relation("AgencyBusinesses", fields: [agencyId], references: [id])
+  gbpConnection      GbpConnection?
+  healthScores       HealthScore[]
+  reviews            Review[]
+  scheduledPosts     ScheduledPost[]
+  auditReports       AuditReport[]
+  keywordResearches  KeywordResearch[]
+  businessKeywords   BusinessKeyword[]
+  socialConnections  SocialConnection[]
+  aiCreditUsages     AiCreditUsage[]
+  agentRuns          AgentRun[]
+  auditLogs          AuditLog[]
+  contentDrafts      ContentDraft[]
+
+  @@map("business_profiles")
+}
+
+model GbpConnection {
+  id              String    @id @default(uuid())
+  businessId      String    @unique
+  gbpLocationId   String
+  accessTokenEnc  String
+  refreshTokenEnc String
+  tokenExpiry     DateTime?
+  scopes          String[]
+  lastSyncedAt    DateTime?
+  syncStatus      String    @default("PENDING") // PENDING | OK | ERROR
+  syncError       String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  business BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@map("gbp_connections")
+}
+
+model HealthScore {
+  id                       String   @id @default(uuid())
+  businessId               String
+  score                    Int
+  profileCompletenessScore Int?
+  reviewScore              Int?
+  photoScore               Int?
+  postFrequencyScore       Int?
+  keywordPresenceScore     Int?
+  localSeoScore            Int?
+  factorBreakdown          Json?
+  recommendations          Json?
+  computedAt               DateTime @default(now())
+
+  business BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, computedAt(sort: Desc)])
+  @@map("health_scores")
+}
+
+model Review {
+  id               String   @id @default(uuid())
+  businessId       String
+  gbpReviewId      String   @unique
+  reviewerName     String?
+  starRating       Int
+  reviewText       String?
+  reviewDate       DateTime
+  replyText        String?
+  replyDate        DateTime?
+  replyStatus      String   @default("UNREPLIED") // UNREPLIED | REPLIED | AUTO_REPLY_FAILED
+  autoReplyEnabled Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  business BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@index([businessId, reviewDate(sort: Desc)])
+  @@index([businessId, replyStatus])
+  @@map("reviews")
+}
+
+model ScheduledPost {
+  id          String   @id @default(uuid())
+  businessId  String
+  title       String?
+  bodyText    String
+  platforms   String[]
+  scheduledAt DateTime
+  status      String   @default("DRAFT") // DRAFT | SCHEDULED | PUBLISHING | PUBLISHED | FAILED
+  retryCount  Int      @default(0)
+  lastError   String?
+  metadata    Json?
+  createdBy   String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  business     BusinessProfile   @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  creator      User              @relation("PostCreator", fields: [createdBy], references: [id])
+  publications PostPublication[]
+
+  @@index([status, scheduledAt])
+  @@map("scheduled_posts")
+}
+
+model PostPublication {
+  id              String    @id @default(uuid())
+  postId          String
+  platform        String    // GBP | FACEBOOK | INSTAGRAM
+  platformPostId  String?
+  publishedAt     DateTime
+  status          String    // SUCCESS | FAILED
+  errorMessage    String?
+  likesCount      Int       @default(0)
+  commentsCount   Int       @default(0)
+  sharesCount     Int       @default(0)
+  reachCount      Int       @default(0)
+  metricsSyncedAt DateTime?
+  createdAt       DateTime  @default(now())
+
+  post ScheduledPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@map("post_publications")
+}
+
+model AuditReport {
+  id                      String    @id @default(uuid())
+  businessId              String
+  triggeredBy             String
+  triggerType             String    @default("MANUAL") // MANUAL | AGENT
+  status                  String    @default("PENDING") // PENDING | PROCESSING | COMPLETED | FAILED | TIMEOUT
+  summary                 String?
+  profileQualityScore     Int?
+  seoStrengthScore        Int?
+  reputationScore         Int?
+  activityLevelScore      Int?
+  competitorPositionScore Int?
+  findings                Json?
+  actionItems             Json?
+  competitorData          Json?
+  n8nExecutionId          String?
+  expiresAt               DateTime
+  createdAt               DateTime  @default(now())
+  completedAt             DateTime?
+
+  business  BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  triggerer User            @relation("AuditTriggerer", fields: [triggeredBy], references: [id])
+  agentRuns AgentRun[]
+
+  @@index([businessId, createdAt(sort: Desc)])
+  @@map("audit_reports")
+}
+
+model KeywordResearch {
+  id             String   @id @default(uuid())
+  businessId     String
+  triggeredBy    String
+  status         String   @default("PENDING") // PENDING | PROCESSING | COMPLETED | FAILED
+  keywords       Json?    // [{ keyword, intent, difficulty, volume, type }]
+  n8nExecutionId String?
+  createdAt      DateTime @default(now())
+
+  business  BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  triggerer User            @relation("KeywordTriggerer", fields: [triggeredBy], references: [id])
+
+  @@index([businessId, createdAt(sort: Desc)])
+  @@map("keyword_research")
+}
+
+model BusinessKeyword {
+  id              String   @id @default(uuid())
+  businessId      String
+  keyword         String
+  intent          String?  // informational | navigational | transactional | local
+  difficultyScore Int?
+  monthlyVolume   Int?
+  addedBy         String?
+  isPrimary       Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  business BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  adder    User?           @relation("KeywordAdder", fields: [addedBy], references: [id])
+
+  @@unique([businessId, keyword])
+  @@map("business_keywords")
+}
+
+model SocialConnection {
+  id              String    @id @default(uuid())
+  businessId      String
+  platform        String    // FACEBOOK | INSTAGRAM
+  platformPageId  String
+  pageName        String?
+  pageImageUrl    String?
+  accessTokenEnc  String
+  tokenExpiry     DateTime?
+  status          String    @default("CONNECTED") // CONNECTED | DISCONNECTED | EXPIRED
+  lastSyncedAt    DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  business BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+
+  @@unique([businessId, platform])
+  @@map("social_connections")
+}
+
+model AiCreditUsage {
+  id             String   @id @default(uuid())
+  userId         String
+  businessId     String
+  actionType     String   // CONTENT_GEN | AUDIT | REVIEW_REPLY | KEYWORD_RESEARCH | AGENT_RUN
+  creditsUsed    Int      @default(1)
+  n8nExecutionId String?
+  createdAt      DateTime @default(now())
+
+  user     User            @relation(fields: [userId], references: [id])
+  business BusinessProfile @relation(fields: [businessId], references: [id])
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("ai_credit_usage")
+}
+
+model AuditLog {
+  id           String   @id @default(uuid())
+  userId       String?
+  businessId   String?
+  action       String   // SIGN_IN | SIGN_OUT | TOKEN_REFRESH | ROLE_CHANGE | SUBSCRIPTION_CHANGE | DATA_EXPORT | DATA_DELETE | REVIEW_REPLY | AUTO_REPLY_TOGGLE | POST_PUBLISH | AGENT_ACTION | ADMIN_ACTION
+  resourceType String?
+  resourceId   String?
+  metadata     Json?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+
+  user     User?            @relation(fields: [userId], references: [id])
+  business BusinessProfile? @relation(fields: [businessId], references: [id])
+
+  @@index([userId, createdAt(sort: Desc)])
+  @@index([businessId, createdAt(sort: Desc)])
+  @@map("audit_log")
+}
+
+model ContentDraft {
+  id               String    @id @default(uuid())
+  businessId       String
+  createdBy        String
+  prompt           String
+  status           String    @default("PENDING") // PENDING | COMPLETED | FAILED
+  gbpPost          String?
+  facebookPost     String?
+  instagramCaption String?
+  hashtags         String[]
+  cta              String?
+  previousJobId    String?   // jobId of prior draft this regenerates
+  n8nExecutionId   String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  business BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  creator  User            @relation("ContentCreator", fields: [createdBy], references: [id])
+
+  @@index([businessId, createdAt(sort: Desc)])
+  @@map("content_drafts")
+}
+
+model AgentRun {
+  id               String    @id @default(uuid())
+  businessId       String
+  status           String    @default("PENDING") // PENDING | RUNNING | COMPLETED | PARTIAL | FAILED
+  weekStart        DateTime  @db.Date
+  auditReportId    String?
+  keywordsFound    Int?
+  contentPieces    Int?
+  healthScoreDelta Int?
+  skippedSteps     Json?     // [{ step, error }]
+  summary          String?
+  n8nExecutionId   String?
+  startedAt        DateTime?
+  completedAt      DateTime?
+  createdAt        DateTime  @default(now())
+
+  business    BusinessProfile @relation(fields: [businessId], references: [id], onDelete: Cascade)
+  auditReport AuditReport?    @relation(fields: [auditReportId], references: [id])
+
+  @@index([businessId, weekStart(sort: Desc)])
+  @@map("agent_runs")
+}
